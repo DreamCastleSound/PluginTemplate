@@ -1,0 +1,13 @@
+# Build directories
+build/
+out/
+cmake-build-*/
+
+# Visual Studio / VS Code CMake cache
+.vs/
+*.user
+*.suo
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
