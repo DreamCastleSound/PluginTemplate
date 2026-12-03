@@ -1,22 +1,54 @@
 #include "JucePluginShell.h"
 #include "PluginEditor.h"
 
-//==============================================================================
-JuceShell::JuceShell()
-     : AudioProcessor (BusesProperties()
-                     #if ! JucePlugin_IsMidiEffect
-                      #if ! JucePlugin_IsSynth
-                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                      #endif
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                     #endif
-                       )
+// this is here to make the initializer in the Pluginshell constructor more readable. 
+JuceShell::BusesProperties JuceShell::createBusesProperties()
 {
+    BusesProperties buses;
+#if !JucePlugin_IsMidiEffect
+    #if !JucePlugin_IsSynth
+    buses = buses.withInput("Input", juce::AudioChannelSet::stereo(), true);
+    #endif
+    buses = buses.withOutput("Output", juce::AudioChannelSet::stereo(), true);
+#endif
+    return buses;
 }
 
-JuceShell::~JuceShell()
+//==============================================================================
+JuceShell::JuceShell()
+    : AudioProcessor(createBusesProperties())
 {
+    for (int i = 0; i < kNumParams; ++i)
+    {
+        const auto& info = kParamInfo[i];
+        juce::ParameterID paramId{juce::String(info.id.data(), info.id.size()), 1};
+        juce::String paramName(info.name.data(), info.name.size());
+        juce::String paramUnit(info.unit.data(), info.unit.size());
+
+        if (info.type == ParamType::Toggle)
+        {
+            juceParams[i] =
+                new juce::AudioParameterBool(paramId, paramName, info.defaultVal >= 0.5f);
+        }
+        else if (info.type == ParamType::Stepped || info.type == ParamType::Choice)
+        {
+            juceParams[i] = new juce::AudioParameterInt(
+                paramId, paramName, static_cast<int>(info.minVal), static_cast<int>(info.maxVal),
+                static_cast<int>(info.defaultVal));
+        }
+        else // ParamType::Continuous
+        {
+            juce::NormalisableRange<float> range(info.minVal, info.maxVal, 0.0f, info.skew);
+            juceParams[i] = new juce::AudioParameterFloat(
+                paramId, paramName, range, info.defaultVal,
+                juce::AudioParameterFloatAttributes().withLabel(paramUnit));
+        }
+
+        addParameter(juceParams[i]);
+    }
 }
+
+JuceShell::~JuceShell() {}
 
 //==============================================================================
 const juce::String JuceShell::getName() const
@@ -26,29 +58,29 @@ const juce::String JuceShell::getName() const
 
 bool JuceShell::acceptsMidi() const
 {
-   #if JucePlugin_WantsMidiInput
+#if JucePlugin_WantsMidiInput
     return true;
-   #else
+#else
     return false;
-   #endif
+#endif
 }
 
 bool JuceShell::producesMidi() const
 {
-   #if JucePlugin_ProducesMidiOutput
+#if JucePlugin_ProducesMidiOutput
     return true;
-   #else
+#else
     return false;
-   #endif
+#endif
 }
 
 bool JuceShell::isMidiEffect() const
 {
-   #if JucePlugin_IsMidiEffect
+#if JucePlugin_IsMidiEffect
     return true;
-   #else
+#else
     return false;
-   #endif
+#endif
 }
 
 double JuceShell::getTailLengthSeconds() const
@@ -58,8 +90,8 @@ double JuceShell::getTailLengthSeconds() const
 
 int JuceShell::getNumPrograms()
 {
-    return 1;   // NB: some hosts don't cope very well if you tell them there are 0 programs,
-                // so this should be at least 1, even if you're not really implementing programs.
+    return 1; // NB: some hosts don't cope very well if you tell them there are 0 programs,
+              // so this should be at least 1, even if you're not really implementing programs.
 }
 
 int JuceShell::getCurrentProgram()
@@ -67,28 +99,29 @@ int JuceShell::getCurrentProgram()
     return 0;
 }
 
-void JuceShell::setCurrentProgram (int index)
+void JuceShell::setCurrentProgram(int index)
 {
-    juce::ignoreUnused (index);
+    juce::ignoreUnused(index);
 }
 
-const juce::String JuceShell::getProgramName (int index)
+const juce::String JuceShell::getProgramName(int index)
 {
-    juce::ignoreUnused (index);
+    juce::ignoreUnused(index);
     return {};
 }
 
-void JuceShell::changeProgramName (int index, const juce::String& newName)
+void JuceShell::changeProgramName(int index, const juce::String& newName)
 {
-    juce::ignoreUnused (index, newName);
+    juce::ignoreUnused(index, newName);
 }
 
 //==============================================================================
-void JuceShell::prepareToPlay (double sampleRate, int samplesPerBlock)
+void JuceShell::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     // Use this method as the place to do any pre-playback
     // initialisation that you need..
-    juce::ignoreUnused (sampleRate, samplesPerBlock);
+    juce::ignoreUnused(samplesPerBlock);
+    DspCore.prepare(sampleRate);
 }
 
 void JuceShell::releaseResources()
@@ -97,60 +130,79 @@ void JuceShell::releaseResources()
     // spare memory, etc.
 }
 
-bool JuceShell::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool JuceShell::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
-  #if JucePlugin_IsMidiEffect
-    juce::ignoreUnused (layouts);
+#if JucePlugin_IsMidiEffect
+    juce::ignoreUnused(layouts);
     return true;
-  #else
-    // This is the place where you check if the layout is supported.
-    // In this template code we only support mono or stereo.
-    // Some plugin hosts, such as certain GarageBand versions, will only
-    // load plugins that support stereo bus layouts.
-    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
-     && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+#else
+    const auto& outSet = layouts.getMainOutputChannelSet();
+    if (outSet.isDisabled())
         return false;
 
-    // This checks if the input layout matches the output layout
-   #if ! JucePlugin_IsSynth
-    if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
+#if JucePlugin_IsSynth
+    const int inChannels = 0;
+#else
+    const auto& inSet = layouts.getMainInputChannelSet();
+    if (inSet.isDisabled())
         return false;
-   #endif
+    const int inChannels = inSet.size();
+    if (inChannels == 0)
+        return false;
+#endif
+
+    if (!PluginCore::isBusLayoutSupported(inChannels, outSet.size()))
+        return false;
+
+    if (outSet != juce::AudioChannelSet::mono() && outSet != juce::AudioChannelSet::stereo() &&
+        outSet.isDiscreteLayout())
+    {
+        return false;
+    }
 
     return true;
-  #endif
+#endif
+
+    /*#if JucePlugin_IsMidiEffect
+      juce::ignoreUnused (layouts);
+      return true;
+    #else
+      // This is the place where you check if the layout is supported.
+      // In this template code we only support mono or stereo.
+      // Some plugin hosts, such as certain GarageBand versions, will only
+      // load plugins that support stereo bus layouts.
+      if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
+       && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+          return false;
+
+      // This checks if the input layout matches the output layout
+     #if ! JucePlugin_IsSynth
+      if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
+          return false;
+     #endif
+
+      return DspCore.isChannelCountSupported(layouts.getMainOutputChannelSet());
+    #endif*/
 }
 
-void JuceShell::processBlock (juce::AudioBuffer<float>& buffer,
-                                              juce::MidiBuffer& midiMessages)
+void JuceShell::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
-    juce::ignoreUnused (midiMessages);
-
+    juce::ignoreUnused(midiMessages);
     juce::ScopedNoDenormals noDenormals;
-    auto totalNumInputChannels  = getTotalNumInputChannels();
+
+    // 1. JUCE's default channel-clearing safety net (keep this!)
+    auto totalNumInputChannels = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
-
-    // In case we have more outputs than inputs, this code clears any output
-    // channels that didn't contain input data, (because these aren't
-    // guaranteed to be empty - they may contain garbage).
-    // This is here to avoid people getting screaming feedback
-    // when they first compile a plugin, but obviously you don't need to keep
-    // this code if your algorithm always overwrites all the output channels.
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
+        buffer.clear(i, 0, buffer.getNumSamples());
 
-    // This is the place where you'd normally do the guts of your plugin's
-    // audio processing...
-    // Make sure to reset the state if your inner loop is processing
-    // the samples and the outer loop is handling the channels.
-    // Alternatively, you can process the samples with the channels
-    // interleaved by keeping the same state.
-    for (int channel = 0; channel < totalNumInputChannels; ++channel)
-    {
-        auto* channelData = buffer.getWritePointer (channel);
-        juce::ignoreUnused (channelData);
-        // ..do something to the data...
-    }
+    // 2. Sync latest DAW knob values into PluginCore
+    for (int i = 0; i < kNumParams; ++i)
+        DspCore.params[i] = juceParams[i]->convertFrom0to1(juceParams[i]->getValue());
+
+    // 3. Hand the raw audio pointers straight to your pure C++ engine
+    DspCore.processBlock(buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
+                         buffer.getNumSamples());
 }
 
 //==============================================================================
@@ -161,23 +213,28 @@ bool JuceShell::hasEditor() const
 
 juce::AudioProcessorEditor* JuceShell::createEditor()
 {
-    return new AudioPluginAudioProcessorEditor (*this);
+    return new PluginEditor(*this);
 }
 
 //==============================================================================
-void JuceShell::getStateInformation (juce::MemoryBlock& destData)
+void JuceShell::getStateInformation(juce::MemoryBlock& destData)
 {
-    // You should use this method to store your parameters in the memory block.
-    // You could do that either as raw data, or use the XML or ValueTree classes
-    // as intermediaries to make it easy to save and load complex data.
-    juce::ignoreUnused (destData);
+    juce::MemoryOutputStream stream(destData, true);
+    for (int i = 0; i < kNumParams; ++i)
+        stream.writeFloat(juceParams[i]->convertTo0to1(DspCore.params[i]));
 }
 
-void JuceShell::setStateInformation (const void* data, int sizeInBytes)
+void JuceShell::setStateInformation(const void* data, int sizeInBytes)
 {
-    // You should use this method to restore your parameters from this memory block,
-    // whose contents will have been created by the getStateInformation() call.
-    juce::ignoreUnused (data, sizeInBytes);
+    juce::MemoryInputStream stream(data, static_cast<size_t>(sizeInBytes), false);
+    for (int i = 0; i < kNumParams; ++i)
+    {
+        if (!stream.isExhausted())
+        {
+            const float val = stream.readFloat();
+            juceParams[i]->setValueNotifyingHost(juceParams[i]->convertTo0to1(val));
+        }
+    }
 }
 
 //==============================================================================

@@ -47,12 +47,17 @@ juce_add_plugin(${PLUGIN_TARGET_NAME}
 # Optional: generate JuceHeader.h (skip if you prefer direct module #includes like <juce_audio_processors/juce_audio_processors.h>)
 # juce_generate_juce_header(${PLUGIN_TARGET_NAME})
 
+# Force C++20 on your plugin target (overrides JUCE's default C++17 fallback)
+target_compile_features(${PLUGIN_TARGET_NAME} PRIVATE cxx_std_20)
+
 # Automatically finds all .cpp and .h files in Source/ and SharedUI/
 file(GLOB_RECURSE PLUGIN_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/SharedUI/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SharedUI/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/DreamCastleDSP/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/DreamCastleDSP/*.h"
 )
 
 target_sources(${PLUGIN_TARGET_NAME} PRIVATE ${PLUGIN_SOURCES})
@@ -62,6 +67,7 @@ target_include_directories(${PLUGIN_TARGET_NAME}
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Source"
         "${CMAKE_CURRENT_SOURCE_DIR}/SharedUI"
+        "${CMAKE_CURRENT_SOURCE_DIR}/DreamCastleDSP"
 )
 
 
@@ -71,6 +77,7 @@ target_compile_definitions(${PLUGIN_TARGET_NAME}
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
 )
+
 
 # Optional: embed assets if you add files to Assets/
 # juce_add_binary_data(${PLUGIN_TARGET_NAME}Data SOURCES Assets/...)
