@@ -11,3 +11,6 @@ cmake-build-*/
 # macOS / Windows
 .DS_Store
 Thumbs.db
+
+# Temporary AI files
+AI HANDOFF.md
